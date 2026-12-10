@@ -27,11 +27,14 @@ cd tau
 npm install   # nothing to install — zero dependencies, npm just links the bin
 ```
 
-Or as a package:
+Or install the CLI globally:
 
 ```sh
-npm install github:B-icy/tau
+npm install -g github:B-icy/tau
+tau
 ```
+
+Plain `npm install` (without `-g`) does not put `tau` on your PATH — use `-g` for the command, or run it as `npx tau` inside a project that depends on it.
 
 Requires Node.js ≥ 20. No dependencies.
 
