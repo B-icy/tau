@@ -14,7 +14,8 @@
     "test": "node --test test/*.test.mjs",
     "demo": "node tau.mjs 'What is 23847 * 19? Use the right tool, then answer briefly.'",
     "demo:files": "node tau.mjs 'Calculate 18 * 17, write the result to result.txt, then read it back and tell me what you wrote.'",
-    "demo:all-loaded": "node tau.mjs --all-loaded 'What is 23847 * 19? Use the right tool, then answer briefly.'"
+    "demo:all-loaded": "node tau.mjs --all-loaded 'What is 23847 * 19? Use the right tool, then answer briefly.'",
+    "tui": "node tui.mjs"
   },
   "engines": {
     "node": ">=20"

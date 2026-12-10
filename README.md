@@ -46,6 +46,14 @@ The test suite runs fully offline against a scripted fake model transport — no
 ## Run
 
 ```sh
+tau                       # interactive TUI
+```
+
+On first run the TUI asks for an OpenRouter API key — the only credential it accepts — and stores it in `~/.config/tau/config.json` (mode 0600). `OPENROUTER_API_KEY` in the environment takes priority. The TUI is a single input box and a scrollback: no status bars, no extra text. `ctrl+c` or `ctrl+d` exits.
+
+One-shot print mode:
+
+```sh
 export OPENROUTER_API_KEY=...
 npm run demo          # arithmetic through the calculator tool
 npm run demo:files    # multi-step: calculate → write file → read back

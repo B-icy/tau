@@ -314,6 +314,11 @@ function fallbackForTool(catalog, toolName, alreadyLoaded) {
   return searchCatalog(catalog, toolName, alreadyLoaded);
 }
 
+function emit(config, trace, event) {
+  trace.events.push(event);
+  config.onEvent?.(event);
+}
+
 async function route(config, context, candidates, passName, trace) {
   const started = Date.now();
   const decisions = await Promise.all(candidates.map(async (item) => {
@@ -347,7 +352,7 @@ async function route(config, context, candidates, passName, trace) {
   for (const decision of decisions) {
     decision.selected = decision.probability >= config.threshold;
   }
-  trace.events.push({
+  emit(config, trace, {
     type: 'route',
     pass: passName,
     elapsedMs,
@@ -371,6 +376,7 @@ async function runMainCompletion(config, prompt) {
 export async function runHarness(userMessage, options = {}) {
   const workspace = options.workspace ?? process.cwd();
   const config = {
+    onEvent: options.onEvent,
     transport: options.transport ?? createOpenRouterTransport({ model: options.model }),
     model: options.model ?? process.env.TAU_MODEL ?? 'openrouter/deepseek/deepseek-v4.1-flash-1017',
     threshold: options.threshold ?? Number(process.env.TAU_THRESHOLD ?? '0.5'),
@@ -392,7 +398,7 @@ export async function runHarness(userMessage, options = {}) {
   const routeContext = `${formatConversationHistory(history)}\n\nCurrent user message:\n${userMessage}`;
   if (mode === 'all-loaded') {
     for (const item of catalog) loaded.add(item.id);
-    trace.events.push({ type: 'all-loaded', count: catalog.length, loaded: [...loaded] });
+    emit(config, trace, { type: 'all-loaded', count: catalog.length, loaded: [...loaded] });
   } else {
     const initialDecisions = await route(config, routeContext, catalog, 'initial', trace);
     for (const decision of initialDecisions) {
@@ -410,7 +416,7 @@ export async function runHarness(userMessage, options = {}) {
   for (let step = 1; step <= config.maxSteps; step += 1) {
     const loadedItems = [...loaded].map(findItem).filter(Boolean);
     const prompt = assemblePrompt(tools, userMessage, loadedItems, toolOutputs, harnessNotes, history);
-    trace.events.push({
+    emit(config, trace, {
       type: 'assembled-prompt',
       step,
       chars: prompt.length,
@@ -424,13 +430,13 @@ export async function runHarness(userMessage, options = {}) {
     addUsage(trace.usage, completion.usage);
     const action = parseModelAction(completion.text);
     malformed = malformed || Boolean(action.malformed);
-    trace.events.push({ type: 'model-output', step, raw: completion.text, action, usage: completion.usage });
+    emit(config, trace, { type: 'model-output', step, raw: completion.text, action, usage: completion.usage });
 
     if (action.type === 'final') {
       if (/\btool\b/i.test(userMessage) && toolOutputs.length === 0) {
         const note = 'Final rejected: the user explicitly asked to use a tool, but no tool output exists. Request tool_search or a loaded tool instead of answering directly.';
         harnessNotes.push(note);
-        trace.events.push({ type: 'validation-rejection', step, reason: note, attemptedFinal: action.content ?? '' });
+        emit(config, trace, { type: 'validation-rejection', step, reason: note, attemptedFinal: action.content ?? '' });
         continue;
       }
       final = action.content ?? '';
@@ -440,7 +446,7 @@ export async function runHarness(userMessage, options = {}) {
     if (action.type === 'tool_search') {
       const matches = searchCatalog(catalog, String(action.query ?? ''), loaded);
       for (const item of matches) loaded.add(item.id);
-      trace.events.push({
+      emit(config, trace, {
         type: 'tool-search-fallback',
         step,
         query: action.query,
@@ -455,7 +461,7 @@ export async function runHarness(userMessage, options = {}) {
       if (!available.has(toolName)) {
         const matches = fallbackForTool(catalog, toolName, loaded);
         for (const item of matches) loaded.add(item.id);
-        trace.events.push({
+        emit(config, trace, {
           type: 'tool-search-fallback',
           step,
           requestedTool: toolName,
@@ -468,7 +474,7 @@ export async function runHarness(userMessage, options = {}) {
       let result;
       if (executedCalls.has(callKey)) {
         result = { error: 'duplicate tool call rejected by harness; use the existing tool output above' };
-        trace.events.push({ type: 'duplicate-tool-call-rejected', step, tool: toolName, arguments: action.arguments ?? {} });
+        emit(config, trace, { type: 'duplicate-tool-call-rejected', step, tool: toolName, arguments: action.arguments ?? {} });
       } else {
         executedCalls.add(callKey);
         try {
@@ -478,7 +484,7 @@ export async function runHarness(userMessage, options = {}) {
         }
       }
       toolOutputs.push({ tool: toolName, result });
-      trace.events.push({ type: 'tool-result', step, tool: toolName, result });
+      emit(config, trace, { type: 'tool-result', step, tool: toolName, result });
 
       const unloaded = catalog.filter((item) => !loaded.has(item.id));
       if (mode !== 'all-loaded' && unloaded.length > 0) {
@@ -491,7 +497,7 @@ export async function runHarness(userMessage, options = {}) {
             newlyLoaded.push(decision.id);
           }
         }
-        trace.events.push({ type: 'reroute-applied', step, newlyLoaded });
+        emit(config, trace, { type: 'reroute-applied', step, newlyLoaded });
       }
       continue;
     }
@@ -552,19 +558,24 @@ if (isMain) {
   const mode = args.includes('--all-loaded') ? 'all-loaded' : 'routed';
   const userMessage = args.filter((arg) => !arg.startsWith('--')).join(' ').trim();
   if (!userMessage) {
-    console.error('usage: tau [--all-loaded] "your request"');
-    process.exit(2);
-  }
-  if (!process.env.OPENROUTER_API_KEY) {
-    console.error('OPENROUTER_API_KEY is required for the default OpenRouter transport.');
-    process.exit(2);
-  }
+    const { startTui } = await import('./tui.mjs');
+    if (!process.stdin.isTTY) {
+      console.error('usage: tau [--all-loaded] "your request"');
+      process.exit(2);
+    }
+    startTui();
+  } else {
+    if (!process.env.OPENROUTER_API_KEY) {
+      console.error('OPENROUTER_API_KEY is required for the default OpenRouter transport.');
+      process.exit(2);
+    }
 
-  try {
-    const trace = await runHarness(userMessage, { mode });
-    printTrace(trace);
-  } catch (error) {
-    console.error(error.stack || error.message);
-    process.exit(1);
+    try {
+      const trace = await runHarness(userMessage, { mode });
+      printTrace(trace);
+    } catch (error) {
+      console.error(error.stack || error.message);
+      process.exit(1);
+    }
   }
 }
