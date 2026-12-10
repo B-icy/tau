@@ -113,6 +113,45 @@ await runHarness('...', { transport });
 
 This split is the intended production shape: expensive main model, cheap system-1 router.
 
+## Custom skills, tools, and MCP servers
+
+Create `tau.config.mjs` in your project directory (or `~/.config/tau/tau.config.mjs` for global use). The CLI and TUI load it automatically:
+
+```js
+export default {
+  // plain skills and tools
+  catalog: [
+    {
+      id: 'skill.deploy',
+      kind: 'skill',           // 'skill', 'plugin', 'MCP server', or 'memory'
+      short: 'Deploy helper.',  // what the router sees in the index
+      body: 'Use deploy.run for deployments.',  // what gets injected when selected
+      tools: ['deploy.run'],
+    },
+  ],
+  tools: {
+    'deploy.run': {
+      description: 'Run a deployment.',
+      schema: { type: 'object', properties: { env: { type: 'string' } }, required: ['env'] },
+      async run({ env }) {
+        return { deployed: env };
+      },
+    },
+  },
+  // real MCP servers over stdio
+  mcpServers: {
+    everything: {
+      command: 'npx',
+      args: ['-y', '@modelcontextprotocol/server-everything'],
+    },
+  },
+};
+```
+
+MCP servers are spawned at startup; each server's tools are exposed under `mcp.<server>.<tool>` and the whole server becomes one routable catalog entry. A server that fails to start is skipped with a warning rather than killing the harness.
+
+**Routing invariant:** nothing from your config — skills, tools, or MCP servers — ever enters the model's prompt directly. The router alone decides what gets injected, and the stable core system prompt is byte-identical across every call and conversation, so provider prompt caching keeps working. Entries appear in a deterministic order (built-ins, then config entries, then MCP servers) so unchanged prefixes stay unchanged.
+
 ## Environment
 
 - `TAU_MODEL` — default model (default `openrouter/deepseek/deepseek-v4.1-flash-1017`)

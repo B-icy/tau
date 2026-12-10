@@ -175,9 +175,12 @@ export function startTui() {
 
     const { createOpenRouterTransport, runHarness } = await import('./tau.mjs');
     const transport = createOpenRouterTransport({ apiKey: state.apiKey, model: MODEL });
+    const runtime = await state.runtimePromise;
     try {
       const trace = await runHarness(text, {
         transport,
+        catalog: runtime.catalog,
+        tools: runtime.tools,
         history: state.history,
         workspace: process.cwd(),
         writeTrace: false,
@@ -259,9 +262,20 @@ export function startTui() {
   }
 
   function quit() {
-    stdout.write(`${ESC}?25h${ESC}?1049l`);
-    process.exit(0);
+    state.runtimePromise?.then((runtime) => runtime.close()).finally(() => {
+      stdout.write(`${ESC}?25h${ESC}?1049l`);
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 500).unref();
   }
+
+  state.runtimePromise = import('./runtime.mjs').then(({ loadRuntime }) => loadRuntime({ workspace: process.cwd() }));
+  state.runtimePromise.then((runtime) => {
+    for (const error of runtime.errors) {
+      push('error', `${error.server ?? error.source}: ${error.error}`);
+      render();
+    }
+  });
 
   readline.emitKeypressEvents(stdin);
   if (stdin.isTTY) stdin.setRawMode(true);
