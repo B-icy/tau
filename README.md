@@ -148,6 +148,17 @@ export default {
 };
 ```
 
+Popular servers that are tested working:
+
+```js
+mcpServers: {
+  filesystem: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '.'] },
+  fetch: { command: 'uvx', args: ['mcp-server-fetch'] },
+  github: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'] },
+  // github reads GITHUB_PERSONAL_ACCESS_TOKEN from the environment
+}
+```
+
 MCP servers are spawned at startup; each server's tools are exposed under `mcp.<server>.<tool>` and the whole server becomes one routable catalog entry. A server that fails to start is skipped with a warning rather than killing the harness.
 
 **Routing invariant:** nothing from your config — skills, tools, or MCP servers — ever enters the model's prompt directly. The router alone decides what gets injected, and the stable core system prompt is byte-identical across every call and conversation, so provider prompt caching keeps working. Entries appear in a deterministic order (built-ins, then config entries, then MCP servers) so unchanged prefixes stay unchanged.
