@@ -168,13 +168,34 @@ MCP servers are spawned at startup; each server's tools are exposed under `mcp.<
 - `TAU_MODEL` — default model (default `openrouter/deepseek/deepseek-v4.1-flash-1017`)
 - `TAU_THRESHOLD` — router selection threshold (default `0.5`)
 - `TAU_MAX_STEPS` — max harness loop iterations per turn (default `6`)
+- `TAU_ROUTER` — `batched` (default) or `parallel` for per-candidate YES/NO calls
+- `TAU_REROUTE` — set to `1` to re-route remaining candidates after every tool result (off by default)
 - `OPENROUTER_API_KEY` — required for the default transport
+
+## Architecture notes
+
+Hard-won lessons, each verified by measurement:
+
+1. **Route at tool granularity, not server granularity.** A server-level catalog entry injects every schema the server exposes when selected — the official github server carries ~26. Per-tool entries mean a selected capability costs exactly one schema.
+2. **Batched comparative scoring beats independent binary decisions.** One router call scores all candidates together (JSON, 0-1), so overlapping candidates compete in the same context and redundant copies score lower. It also collapses N parallel calls into one.
+3. **Sparse output and no hidden reasoning.** The router emits only scores at or above threshold. deepseek-flash is secretly a reasoning model — ~170 invisible reasoning tokens per call until `reasoning:{enabled:false}` — router decisions are classification, not reasoning.
+4. **Re-routing after every tool result is waste.** Across all testing it never once loaded a new capability; the `tool_search` fallback is the correct recovery mechanism. Off by default, `TAU_REROUTE=1` re-enables.
+5. **Truncate tool outputs.** Large MCP responses (github commit objects, fetched pages) otherwise compound into every subsequent prompt. Head+tail truncation at 4000 chars.
+
+Measured on the same multi-step task in a workspace with filesystem+fetch+github MCP servers loaded (before → after all fixes):
+
+| metric | before | after |
+|---|---|---|
+| tokens | 31,289 | 9,538 |
+| cost | $0.0045 | $0.0011 |
+| latency | 27.9s | ~10-15s (mostly MCP server startup) |
+| main-call input | ~5,000/step | ~1,100/step |
 
 ## Known limitations
 
-- YES/NO routing maps YES to p=1 and NO to p=0; real logprob-based probabilities would be better.
-- Router cost scales linearly with candidates × routing passes, and passes serialize around tool calls — latency grows with catalog size.
-- The binary router occasionally misfires (loads an irrelevant connector). Batched scoring, embedding prefiltering, or dependency declarations are the planned fixes.
+- MCP servers spawn eagerly at startup (npx/uvx add seconds). Lazy spawning needs cached tool listings — planned.
+- Router input still scales linearly with catalog size; past ~100 candidates an embedding prefilter becomes necessary.
+- Score quality depends on the router model following JSON-only instructions; unscored candidates count as zero.
 
 ## License
 
