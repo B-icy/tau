@@ -128,10 +128,8 @@ export async function loadMcpServers(serverConfigs) {
         client.close();
         continue;
       }
-      const toolNames = [];
       for (const mcpTool of mcpTools) {
         const toolName = `mcp.${safe}.${sanitize(mcpTool.name)}`;
-        toolNames.push(toolName);
         tools[toolName] = {
           description: mcpTool.description ?? `MCP tool ${mcpTool.name} from ${serverName}`,
           schema: mcpTool.inputSchema ?? { type: 'object', properties: {} },
@@ -144,13 +142,16 @@ export async function loadMcpServers(serverConfigs) {
           },
         };
       }
-      catalog.push({
-        id: `mcp.${safe}`,
-        kind: 'MCP server',
-        short: `${serverName} MCP server: ${mcpTools.map((tool) => `${tool.name} — ${tool.description ?? 'no description'}`).join('; ')}`,
-        body: `${serverName} MCP server tools: ${mcpTools.map((tool) => tool.name).join(', ')}. Call them through their prefixed names.`,
-        tools: toolNames,
-      });
+      for (const mcpTool of mcpTools) {
+        const toolName = `mcp.${safe}.${sanitize(mcpTool.name)}`;
+        catalog.push({
+          id: toolName,
+          kind: 'MCP tool',
+          short: `${mcpTool.description ?? mcpTool.name} (from the ${serverName} MCP server)`,
+          body: `This tool is provided by the ${serverName} MCP server.`,
+          tools: [toolName],
+        });
+      }
     } catch (error) {
       errors.push({ server: serverName, error: error.message ?? String(error) });
     }

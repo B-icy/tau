@@ -30,8 +30,8 @@ test('loadMcpServers adapts server tools into catalog entries', async () => {
   const runtime = await loadMcpServers({ fake: fakeServer });
   assert.equal(runtime.errors.length, 0);
   assert.equal(runtime.catalog.length, 1);
-  assert.equal(runtime.catalog[0].id, 'mcp.fake');
-  assert.equal(runtime.catalog[0].kind, 'MCP server');
+  assert.equal(runtime.catalog[0].id, 'mcp.fake.echo-repeat');
+  assert.equal(runtime.catalog[0].kind, 'MCP tool');
   const toolName = runtime.catalog[0].tools[0];
   assert.equal(toolName, 'mcp.fake.echo-repeat');
   const result = await runtime.tools[toolName].run({ text: 'ab', times: 2 });
@@ -76,8 +76,8 @@ export default {
   try {
     const ids = runtime.catalog.map((entry) => entry.id);
     assert.ok(ids.includes('skill.greeter'), 'custom skill present');
-    assert.ok(ids.includes('mcp.fake'), 'mcp server present');
-    assert.ok(ids.indexOf('skill.greeter') < ids.indexOf('mcp.fake'), 'deterministic order: config before mcp');
+    assert.ok(ids.includes('mcp.fake.echo-repeat'), 'mcp tool present');
+    assert.ok(ids.indexOf('skill.greeter') < ids.indexOf('mcp.fake.echo-repeat'), 'deterministic order: config before mcp');
     assert.equal(typeof runtime.tools['greeter.hello'].run, 'function');
     assert.equal(typeof runtime.tools['mcp.fake.echo-repeat'].run, 'function');
     assert.equal(runtime.warnings.length, 0);
@@ -98,7 +98,7 @@ test('cache invariance: system prompt is byte-identical and free of routed conte
       systemMessages.push(messages[0].content);
     }
     if (label === 'router:batched') {
-      return { text: '{"mcp.fake":1}', usage: zeroUsage() };
+      return { text: '{"mcp.fake.echo-repeat":1}', usage: zeroUsage() };
     }
     if (label.startsWith('router:')) {
       return { text: 'YES', usage: zeroUsage() };
@@ -130,7 +130,7 @@ test('end to end: routed mcp tool executes through the harness', async () => {
   const runtime = await loadMcpServers({ fake: fakeServer });
   const transport = async (messages, label) => {
     if (label === 'router:batched') {
-      return { text: '{"mcp.fake":1}', usage: zeroUsage() };
+      return { text: '{"mcp.fake.echo-repeat":1}', usage: zeroUsage() };
     }
     if (label.startsWith('router:')) {
       const prompt = messages[0].content;
@@ -155,7 +155,7 @@ test('end to end: routed mcp tool executes through the harness', async () => {
     assert.equal(toolResult.tool, 'mcp.fake.echo-repeat');
     assert.equal(toolResult.result.content, 'hi hi hi');
     const firstPrompt = trace.events.find((event) => event.type === 'assembled-prompt');
-    assert.deepEqual(firstPrompt.loaded, ['mcp.fake']);
+    assert.deepEqual(firstPrompt.loaded, ['mcp.fake.echo-repeat']);
   } finally {
     runtime.close();
   }
