@@ -8,6 +8,7 @@
 // JSON actions.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -551,7 +552,7 @@ export function printTrace(trace) {
   console.log('trace: last-run.json');
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = process.argv[1] && path.resolve(realpathSync(process.argv[1])) === fileURLToPath(import.meta.url);
 
 if (isMain) {
   const args = process.argv.slice(2);
