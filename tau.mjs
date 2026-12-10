@@ -214,7 +214,7 @@ async function routeBatched(config, context, candidates, passName, trace) {
     'You are routing prompt sections, not deciding whether a model could answer unaided.',
     'Score 0.8-1.0 only when the candidate is directly useful or required; 0.4-0.7 for plausibly relevant; 0-0.3 for speculative, incidental, overlapping-redundant, or unrelated sections.',
     'When several candidates overlap, prefer the most specific one and score redundant copies low.',
-    'Answer with exactly one minified JSON object mapping candidate id to score. No explanation.',
+    `Answer with exactly one minified JSON object mapping candidate id to score, including ONLY candidates scoring ${'${'}config.threshold} or higher; omit everything below. If nothing qualifies, answer {}. No explanation.`,
     '',
     'Candidates (id | kind | description):',
     listing,
