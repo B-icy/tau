@@ -68,11 +68,14 @@ export function createOpenRouterTransport({ apiKey, model, retries = 3 } = {}) {
         authorization: `Bearer ${key}`,
         'content-type': 'application/json',
       },
-      body: JSON.stringify({
+        body: JSON.stringify({
         model: modelName,
         temperature: 0,
         usage: { include: true },
         messages,
+        // Router decisions are classification, not reasoning: deepseek flash
+        // otherwise burns ~170 hidden reasoning tokens per call.
+        ...(label.startsWith('router') ? { reasoning: { enabled: false } } : {}),
       }),
     });
     if ([429, 500, 502, 503].includes(response.status) && attempt < retries) {
