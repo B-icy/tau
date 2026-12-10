@@ -6,7 +6,6 @@ import path from 'node:path';
 import process from 'node:process';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { createOpenRouterTransport, runHarness } from './tau.mjs';
 
 const MODEL = process.env.TAU_MODEL ?? 'openrouter/deepseek/deepseek-v4.1-flash-1017';
 
@@ -174,6 +173,7 @@ export function startTui() {
     state.busy = true;
     render();
 
+    const { createOpenRouterTransport, runHarness } = await import('./tau.mjs');
     const transport = createOpenRouterTransport({ apiKey: state.apiKey, model: MODEL });
     try {
       const trace = await runHarness(text, {
