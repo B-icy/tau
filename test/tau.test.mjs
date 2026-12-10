@@ -17,6 +17,16 @@ function createFakeTransport({ routerYes = () => false, mainAction }) {
   const calls = [];
   const transport = async (messages, label) => {
     calls.push({ label, messages });
+    if (label === 'router:batched') {
+      const prompt = messages[0].content;
+      const context = /User\/context:\n([\s\S]*)$/.exec(prompt)?.[1] ?? '';
+      const scores = {};
+      for (const line of prompt.split('\n')) {
+        const match = /^(\S+) \| [^|]+ \| /.exec(line);
+        if (match) scores[match[1]] = routerYes(match[1], context) ? 1 : 0;
+      }
+      return { text: JSON.stringify(scores), usage: zeroUsage() };
+    }
     if (label.startsWith('router:')) {
       const prompt = messages[0].content;
       const candidateId = /Candidate id: (\S+)/.exec(prompt)?.[1] ?? '';

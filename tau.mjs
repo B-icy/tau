@@ -118,11 +118,20 @@ export function buildRoutedSection(tools, items) {
   return sections.join('\n\n');
 }
 
-function assemblePrompt(tools, userMessage, loadedItems, toolOutputs, harnessNotes, history) {
+function truncateResult(result, maxChars) {
+  const serialized = JSON.stringify(result, null, 2);
+  if (!maxChars || serialized.length <= maxChars) return serialized;
+  const headChars = Math.floor(maxChars * 0.75);
+  const tailChars = maxChars - headChars;
+  const omitted = serialized.length - headChars - tailChars;
+  return `${serialized.slice(0, headChars)}\n… [${omitted} chars truncated] …\n${serialized.slice(serialized.length - tailChars)}`;
+}
+
+function assemblePrompt(tools, userMessage, loadedItems, toolOutputs, harnessNotes, history, maxToolResultChars = 4000) {
   const routed = buildRoutedSection(tools, loadedItems);
   const outputText = toolOutputs.length === 0
     ? 'No tool outputs yet.'
-    : toolOutputs.map((entry, index) => `${index + 1}. ${entry.tool}\n${JSON.stringify(entry.result, null, 2)}`).join('\n\n');
+    : toolOutputs.map((entry, index) => `${index + 1}. ${entry.tool}\n${truncateResult(entry.result, maxToolResultChars)}`).join('\n\n');
   return `${stableCorePrompt()}
 
 ROUTED SECTION
@@ -194,7 +203,59 @@ function emit(config, trace, event) {
   config.onEvent?.(event);
 }
 
-async function route(config, context, candidates, passName, trace) {
+async function routeBatched(config, context, candidates, passName, trace) {
+  const started = Date.now();
+  const listing = candidates
+    .map((item) => `${item.id} | ${item.kind} | ${item.short}`)
+    .join('\n');
+  const prompt = [
+    'You are the router for prompt sections in an agent harness.',
+    'Score how directly useful each candidate section is for the user request or its required dependent work.',
+    'You are routing prompt sections, not deciding whether a model could answer unaided.',
+    'Score 0.8-1.0 only when the candidate is directly useful or required; 0.4-0.7 for plausibly relevant; 0-0.3 for speculative, incidental, overlapping-redundant, or unrelated sections.',
+    'When several candidates overlap, prefer the most specific one and score redundant copies low.',
+    'Answer with exactly one minified JSON object mapping candidate id to score. No explanation.',
+    '',
+    'Candidates (id | kind | description):',
+    listing,
+    '',
+    `User/context:\n${context}`,
+  ].join('\n');
+  const result = await config.transport([{ role: 'user', content: prompt }], 'router:batched');
+  let scores = {};
+  try {
+    const text = result.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    scores = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    scores = {};
+  }
+  const decisions = candidates.map((item) => {
+    const raw = Number(scores[item.id]);
+    const probability = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0;
+    return {
+      id: item.id,
+      kind: item.kind,
+      answer: String(scores[item.id] ?? 'unscored'),
+      probability,
+      selected: probability >= config.threshold,
+      usage: { input: 0, output: 0, total: 0, cost: 0 },
+    };
+  });
+  const elapsedMs = Date.now() - started;
+  trace.events.push({
+    type: 'route',
+    pass: passName,
+    batched: true,
+    elapsedMs,
+    decisions: decisions.map(({ usage: _usage, ...decision }) => decision),
+  });
+  addUsage(trace.usage, result.usage);
+  return decisions;
+}
+
+async function routeParallel(config, context, candidates, passName, trace) {
   const started = Date.now();
   const decisions = await Promise.all(candidates.map(async (item) => {
     const prompt = [
@@ -237,6 +298,13 @@ async function route(config, context, candidates, passName, trace) {
   return decisions;
 }
 
+function route(config, context, candidates, passName, trace) {
+  if (config.routerMode === 'parallel') {
+    return routeParallel(config, context, candidates, passName, trace);
+  }
+  return routeBatched(config, context, candidates, passName, trace);
+}
+
 async function runMainCompletion(config, prompt) {
   const stable = stableCorePrompt();
   const variable = prompt.startsWith(stable)
@@ -254,6 +322,9 @@ export async function runHarness(userMessage, options = {}) {
   const workspace = options.workspace ?? process.cwd();
   const config = {
     onEvent: options.onEvent,
+    routerMode: options.routerMode ?? process.env.TAU_ROUTER ?? 'batched',
+    reRoute: options.reRoute ?? process.env.TAU_REROUTE === '1',
+    maxToolResultChars: options.maxToolResultChars ?? 4000,
     transport: options.transport ?? createOpenRouterTransport({ model: options.model }),
     model: options.model ?? process.env.TAU_MODEL ?? 'openrouter/deepseek/deepseek-v4.1-flash-1017',
     threshold: options.threshold ?? Number(process.env.TAU_THRESHOLD ?? '0.5'),
@@ -292,7 +363,7 @@ export async function runHarness(userMessage, options = {}) {
 
   for (let step = 1; step <= config.maxSteps; step += 1) {
     const loadedItems = [...loaded].map(findItem).filter(Boolean);
-    const prompt = assemblePrompt(tools, userMessage, loadedItems, toolOutputs, harnessNotes, history);
+    const prompt = assemblePrompt(tools, userMessage, loadedItems, toolOutputs, harnessNotes, history, config.maxToolResultChars);
     emit(config, trace, {
       type: 'assembled-prompt',
       step,
@@ -364,7 +435,7 @@ export async function runHarness(userMessage, options = {}) {
       emit(config, trace, { type: 'tool-result', step, tool: toolName, result });
 
       const unloaded = catalog.filter((item) => !loaded.has(item.id));
-      if (mode !== 'all-loaded' && unloaded.length > 0) {
+      if (mode !== 'all-loaded' && config.reRoute && unloaded.length > 0) {
         const rerouteContext = `${routeContext}\n\nTool outputs so far:\n${JSON.stringify(toolOutputs, null, 2)}`;
         const rerouteDecisions = await route(config, rerouteContext, unloaded, `after-tool-${step}`, trace);
         const newlyLoaded = [];

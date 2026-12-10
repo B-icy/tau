@@ -97,6 +97,9 @@ test('cache invariance: system prompt is byte-identical and free of routed conte
     if (!label.startsWith('router:') && messages[0]?.role === 'system') {
       systemMessages.push(messages[0].content);
     }
+    if (label === 'router:batched') {
+      return { text: '{"mcp.fake":1}', usage: zeroUsage() };
+    }
     if (label.startsWith('router:')) {
       return { text: 'YES', usage: zeroUsage() };
     }
@@ -126,6 +129,9 @@ test('end to end: routed mcp tool executes through the harness', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tau-mcp-e2e-'));
   const runtime = await loadMcpServers({ fake: fakeServer });
   const transport = async (messages, label) => {
+    if (label === 'router:batched') {
+      return { text: '{"mcp.fake":1}', usage: zeroUsage() };
+    }
     if (label.startsWith('router:')) {
       const prompt = messages[0].content;
       return { text: prompt.includes('mcp.fake') ? 'YES' : 'NO', usage: zeroUsage() };
