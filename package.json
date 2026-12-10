@@ -1,0 +1,23 @@
+{
+  "name": "tau",
+  "version": "0.1.0",
+  "description": "A minimal routed-context agent harness: a cheap system-1 router selects which skills, plugins, and MCP servers reach the main model's prompt.",
+  "type": "module",
+  "bin": {
+    "tau": "./tau.mjs"
+  },
+  "main": "./tau.mjs",
+  "exports": {
+    ".": "./tau.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "demo": "node tau.mjs 'What is 23847 * 19? Use the right tool, then answer briefly.'",
+    "demo:files": "node tau.mjs 'Calculate 18 * 17, write the result to result.txt, then read it back and tell me what you wrote.'",
+    "demo:all-loaded": "node tau.mjs --all-loaded 'What is 23847 * 19? Use the right tool, then answer briefly.'"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}
