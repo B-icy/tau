@@ -159,7 +159,7 @@ mcpServers: {
 }
 ```
 
-MCP servers are spawned at startup; each server's tools are exposed under `mcp.<server>.<tool>` and the whole server becomes one routable catalog entry. A server that fails to start is skipped with a warning rather than killing the harness.
+MCP servers spawn lazily: tool listings are cached in `~/.config/tau/mcp-tools-cache.json`, so after the first run nothing spawns until a tool is actually invoked. Each tool becomes its own routable catalog entry (`mcp.<server>.<tool>`). A server that fails to start is skipped with a warning rather than killing the harness.
 
 **Routing invariant:** nothing from your config — skills, tools, or MCP servers — ever enters the model's prompt directly. The router alone decides what gets injected, and the stable core system prompt is byte-identical across every call and conversation, so provider prompt caching keeps working. Entries appear in a deterministic order (built-ins, then config entries, then MCP servers) so unchanged prefixes stay unchanged.
 
@@ -188,14 +188,14 @@ Measured on the same multi-step task in a workspace with filesystem+fetch+github
 |---|---|---|
 | tokens | 31,289 | 9,538 |
 | cost | $0.0045 | $0.0011 |
-| latency | 27.9s | ~10-15s (mostly MCP server startup) |
+| latency | 27.9s | 2-4s |
 | main-call input | ~5,000/step | ~1,100/step |
 
 ## Known limitations
 
-- MCP servers spawn eagerly at startup (npx/uvx add seconds). Lazy spawning needs cached tool listings — planned.
 - Router input still scales linearly with catalog size; past ~100 candidates an embedding prefilter becomes necessary.
 - Score quality depends on the router model following JSON-only instructions; unscored candidates count as zero.
+- MCP tool listings are cached indefinitely; delete `~/.config/tau/mcp-tools-cache.json` after upgrading a server (or run once with `TAU_MCP_CACHE=0`).
 
 ## License
 
