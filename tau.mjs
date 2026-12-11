@@ -156,18 +156,43 @@ NEXT DECISION
 Compare the user message with the completed tool outputs, then choose the next unfinished action or final.`;
 }
 
+function extractFirstJsonObject(text) {
+  const start = text.indexOf('{');
+  if (start === -1) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const char = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === '{') depth += 1;
+    else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+// Models sometimes emit several JSON objects with commentary in between.
+// Only the first balanced object counts as the action; trailing text is ignored.
 function parseModelAction(text) {
   let trimmed = text.trim();
   if (trimmed.startsWith('```')) {
     trimmed = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
   }
-  const start = trimmed.indexOf('{');
-  const end = trimmed.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) {
+  const candidate = extractFirstJsonObject(trimmed);
+  if (!candidate) {
     return { type: 'final', content: trimmed, malformed: true };
   }
   try {
-    return JSON.parse(trimmed.slice(start, end + 1));
+    return JSON.parse(candidate);
   } catch {
     return { type: 'final', content: trimmed, malformed: true };
   }

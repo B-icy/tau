@@ -10,6 +10,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadMcpServers } from './mcp.mjs';
 import { createTools, defaultCatalog } from './catalog.mjs';
+import { readInstalledServers, hubStorePath } from './hub.mjs';
 
 function configCandidates(workspace) {
   const base = process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config');
@@ -36,7 +37,8 @@ export async function loadRuntime({ workspace = process.cwd() } = {}) {
     break;
   }
 
-  const tools = createTools(workspace);
+  const registry = {};
+  const tools = createTools(workspace, registry);
   for (const [name, tool] of Object.entries(userConfig.tools ?? {})) {
     tools[name] = tool;
   }
@@ -46,17 +48,27 @@ export async function loadRuntime({ workspace = process.cwd() } = {}) {
     catalog.push(entry);
   }
 
+  const cacheBase = process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config');
+  const cachePath = path.join(cacheBase, 'tau', 'mcp-tools-cache.json');
+
   let mcpClose = () => {};
-  const mcpServers = userConfig.mcpServers ?? {};
+  // Servers from tau.config.mjs plus anything the hub installer persisted.
+  // Config-file entries win on name conflicts.
+  const installedServers = readInstalledServers();
+  const mcpServers = { ...installedServers, ...(userConfig.mcpServers ?? {}) };
+  const clients = [];
   if (Object.keys(mcpServers).length > 0) {
-    const cacheBase = process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config');
-    const cachePath = path.join(cacheBase, 'tau', 'mcp-tools-cache.json');
     const mcp = await loadMcpServers(mcpServers, { cachePath });
     Object.assign(tools, mcp.tools);
     catalog.push(...mcp.catalog);
     errors.push(...mcp.errors);
     mcpClose = mcp.close;
   }
+
+  registry.catalog = catalog;
+  registry.clients = clients;
+  registry.cachePath = cachePath;
+  registry.storePath = hubStorePath();
 
   const warnings = [];
   const toolNames = new Set(Object.keys(tools));
@@ -74,6 +86,9 @@ export async function loadRuntime({ workspace = process.cwd() } = {}) {
     errors,
     warnings,
     configPath,
-    close: mcpClose,
+    close() {
+      mcpClose();
+      for (const client of clients) client.close();
+    },
   };
 }

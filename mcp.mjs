@@ -137,6 +137,67 @@ function writeCache(cachePath, cache) {
   }
 }
 
+function registerTools(tools, catalog, serverName, mcpTools, ensureClient) {
+  const safe = sanitize(serverName);
+  const names = [];
+  for (const mcpTool of mcpTools) {
+    const toolName = `mcp.${safe}.${sanitize(mcpTool.name)}`;
+    names.push(toolName);
+    tools[toolName] = {
+      description: mcpTool.description ?? `MCP tool ${mcpTool.name} from ${serverName}`,
+      schema: mcpTool.inputSchema ?? { type: 'object', properties: {} },
+      async run(args) {
+        const client = await ensureClient();
+        const result = await client.callTool(mcpTool.name, args);
+        if (result?.isError) {
+          return { error: extractText(result) };
+        }
+        return { content: extractText(result), raw: result?.structuredContent };
+      },
+    };
+    catalog.push({
+      id: toolName,
+      kind: 'MCP tool',
+      short: `${mcpTool.description ?? mcpTool.name} (from the ${serverName} MCP server)`,
+      body: `This tool is provided by the ${serverName} MCP server.`,
+      tools: [toolName],
+    });
+  }
+  return names;
+}
+
+// Eagerly spawn one server, learn its tools, and hot-register them into live
+// tools/catalog objects. Used by the hub installer mid-session; returns the
+// registered tool names.
+export async function registerMcpServer(serverName, serverConfig, { tools, catalog, clients = [], cachePath } = {}) {
+  const client = McpClient.start(serverConfig);
+  clients.push(client);
+  try {
+    await client.initialize();
+    const mcpTools = await client.listTools();
+    if (mcpTools.length === 0) throw new Error('server exposes no tools');
+
+    const cacheEnabled = process.env.TAU_MCP_CACHE !== '0' && cachePath;
+    if (cacheEnabled) {
+      const cache = readCache(cachePath);
+      cache[cacheKey(serverName, serverConfig)] = {
+        tools: mcpTools.map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+        })),
+        cachedAt: new Date().toISOString(),
+      };
+      writeCache(cachePath, cache);
+    }
+
+    return registerTools(tools, catalog, serverName, mcpTools, async () => client);
+  } catch (error) {
+    client.close();
+    throw error;
+  }
+}
+
 export async function loadMcpServers(serverConfigs, { cachePath } = {}) {
   const tools = {};
   const catalog = [];
@@ -147,29 +208,7 @@ export async function loadMcpServers(serverConfigs, { cachePath } = {}) {
   let cacheDirty = false;
 
   function register(serverName, mcpTools, ensureClient) {
-    const safe = sanitize(serverName);
-    for (const mcpTool of mcpTools) {
-      const toolName = `mcp.${safe}.${sanitize(mcpTool.name)}`;
-      tools[toolName] = {
-        description: mcpTool.description ?? `MCP tool ${mcpTool.name} from ${serverName}`,
-        schema: mcpTool.inputSchema ?? { type: 'object', properties: {} },
-        async run(args) {
-          const client = await ensureClient();
-          const result = await client.callTool(mcpTool.name, args);
-          if (result?.isError) {
-            return { error: extractText(result) };
-          }
-          return { content: extractText(result), raw: result?.structuredContent };
-        },
-      };
-      catalog.push({
-        id: toolName,
-        kind: 'MCP tool',
-        short: `${mcpTool.description ?? mcpTool.name} (from the ${serverName} MCP server)`,
-        body: `This tool is provided by the ${serverName} MCP server.`,
-        tools: [toolName],
-      });
-    }
+    registerTools(tools, catalog, serverName, mcpTools, ensureClient);
   }
 
   await Promise.all(Object.entries(serverConfigs).map(async ([serverName, serverConfig]) => {

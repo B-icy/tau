@@ -91,7 +91,7 @@ test('all-loaded mode skips routing entirely', async () => {
   assert.equal(trace.final, '30');
   assert.equal(transport.calls.filter((call) => call.label.startsWith('router:')).length, 0);
   const firstPrompt = trace.events.find((event) => event.type === 'assembled-prompt');
-  assert.equal(firstPrompt.loaded.length, 5);
+  assert.equal(firstPrompt.loaded.length, 7);
 });
 
 test('fallback: when routing loads nothing, tool_search recovers the capability', async () => {

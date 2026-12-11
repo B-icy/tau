@@ -172,6 +172,24 @@ MCP servers spawn lazily: tool listings are cached in `~/.config/tau/mcp-tools-c
 - `TAU_REROUTE` — set to `1` to re-route remaining candidates after every tool result (off by default)
 - `OPENROUTER_API_KEY` — required for the default transport
 
+## Self-extension: web research and the MCP hub
+
+Tau comes preinstalled with internet access and can extend itself at runtime:
+
+- `web.search` / `web.fetch` — search the internet and read pages (no API key needed)
+- `hub.install` — install any MCP server mid-conversation: the server's tools hot-register immediately and become usable in the same session via the router or `tool_search`, and persist to `~/.config/tau/installed-mcp.json` so they reload on every future start
+- `skill.web-research` and `skill.mcp-hub` — built-in routed skills teaching the model the discovery → verify → install → use workflow, including the package names of popular servers
+
+Everything still enters the model's context exclusively through the router — newly installed tools are no exception. Example, verified live:
+
+```
+tau "find an MCP server online for fetching web pages as markdown, install it, and use it to fetch example.com"
+```
+
+The model searched the web, read the server README on GitHub to confirm the exact package, ran `hub.install` with `uvx mcp-server-fetch`, loaded the fresh tool through `tool_search`, and fetched the page — one continuous run, no restart.
+
+To remove an installed server, delete its entry in `~/.config/tau/installed-mcp.json` and the matching key in `~/.config/tau/mcp-tools-cache.json`.
+
 ## Architecture notes
 
 Hard-won lessons, each verified by measurement:
