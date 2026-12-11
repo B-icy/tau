@@ -49,7 +49,9 @@ export async function loadRuntime({ workspace = process.cwd() } = {}) {
   let mcpClose = () => {};
   const mcpServers = userConfig.mcpServers ?? {};
   if (Object.keys(mcpServers).length > 0) {
-    const mcp = await loadMcpServers(mcpServers);
+    const cacheBase = process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config');
+    const cachePath = path.join(cacheBase, 'tau', 'mcp-tools-cache.json');
+    const mcp = await loadMcpServers(mcpServers, { cachePath });
     Object.assign(tools, mcp.tools);
     catalog.push(...mcp.catalog);
     errors.push(...mcp.errors);

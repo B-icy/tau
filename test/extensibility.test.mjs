@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { McpClient, loadMcpServers } from '../mcp.mjs';
+import { execFileSync } from 'node:child_process';
 import { loadRuntime } from '../runtime.mjs';
 import { runHarness, stableCorePrompt } from '../tau.mjs';
 
@@ -159,4 +160,43 @@ test('end to end: routed mcp tool executes through the harness', async () => {
   } finally {
     runtime.close();
   }
+});
+
+test('mcp cache: warm cache skips startup spawn, lazy spawns on first tool use', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tau-mcp-cache-'));
+  const cachePath = path.join(dir, 'cache.json');
+  const spawnLog = path.join(dir, 'spawns.txt');
+  const server = {
+    command: process.execPath,
+    args: [path.resolve('test/spying-mcp-server.mjs')],
+    env: { SPAWN_LOG: spawnLog },
+  };
+
+  const countSpawns = () => {
+    try {
+      return execFileSync('wc', ['-l', spawnLog], { encoding: 'utf8' }).trim().split(' ')[0];
+    } catch {
+      return '0';
+    }
+  };
+
+  // cold cache: startup spawns once to learn tools
+  const cold = await loadMcpServers({ spy: server }, { cachePath });
+  assert.equal(countSpawns(), '1');
+  cold.close();
+
+  // warm cache: startup spawns nothing
+  const warm = await loadMcpServers({ spy: server }, { cachePath });
+  assert.equal(countSpawns(), '1', 'warm startup must not spawn');
+  assert.ok(warm.catalog.length === 1, 'tools still registered from cache');
+
+  // first actual tool use spawns lazily, and the call works
+  const result = await warm.tools['mcp.spy.echo-repeat'].run({ text: 'yo', times: 2 });
+  assert.equal(countSpawns(), '2', 'first tool use spawns the server');
+  assert.equal(result.content, 'yo yo');
+
+  // second use reuses the same client
+  await warm.tools['mcp.spy.echo-repeat'].run({ text: 'yo', times: 1 });
+  assert.equal(countSpawns(), '2', 'client is reused across calls');
+  warm.close();
 });

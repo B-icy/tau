@@ -1,5 +1,7 @@
 // Minimal MCP stdio client: newline-delimited JSON-RPC 2.0 over child stdio.
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
 export class McpClient {
   constructor(child) {
@@ -107,55 +109,120 @@ function sanitize(name) {
   return String(name).replace(/[^a-zA-Z0-9_-]/g, '-');
 }
 
-// Spawn every configured server, handshake, and adapt its tools into tau's
-// catalog/tools shape. Returns partial results — a server that fails to start
-// is skipped with an entry in `errors` rather than killing the harness.
-export async function loadMcpServers(serverConfigs) {
+// Spawn strategy: tool listings are cached in a JSON file keyed by server
+// command+args. A warm cache means zero spawns at startup — the server only
+// starts when one of its tools is actually invoked, then stays alive for the
+// session. Cold-cache servers spawn eagerly once (in parallel) to learn
+// their tools. Set TAU_MCP_CACHE=0 to disable the cache.
+function cacheKey(serverName, serverConfig) {
+  return `${serverName}:${serverConfig.command} ${(serverConfig.args ?? []).join(' ')}`;
+}
+
+function readCache(cachePath) {
+  if (!cachePath) return {};
+  try {
+    return JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function writeCache(cachePath, cache) {
+  if (!cachePath) return;
+  try {
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    fs.writeFileSync(cachePath, JSON.stringify(cache, null, 2));
+  } catch {
+    // cache is best-effort
+  }
+}
+
+export async function loadMcpServers(serverConfigs, { cachePath } = {}) {
   const tools = {};
   const catalog = [];
   const errors = [];
   const clients = [];
+  const cacheEnabled = process.env.TAU_MCP_CACHE !== '0' && cachePath;
+  const cache = cacheEnabled ? readCache(cachePath) : {};
+  let cacheDirty = false;
 
-  for (const [serverName, serverConfig] of Object.entries(serverConfigs)) {
+  function register(serverName, mcpTools, ensureClient) {
     const safe = sanitize(serverName);
+    for (const mcpTool of mcpTools) {
+      const toolName = `mcp.${safe}.${sanitize(mcpTool.name)}`;
+      tools[toolName] = {
+        description: mcpTool.description ?? `MCP tool ${mcpTool.name} from ${serverName}`,
+        schema: mcpTool.inputSchema ?? { type: 'object', properties: {} },
+        async run(args) {
+          const client = await ensureClient();
+          const result = await client.callTool(mcpTool.name, args);
+          if (result?.isError) {
+            return { error: extractText(result) };
+          }
+          return { content: extractText(result), raw: result?.structuredContent };
+        },
+      };
+      catalog.push({
+        id: toolName,
+        kind: 'MCP tool',
+        short: `${mcpTool.description ?? mcpTool.name} (from the ${serverName} MCP server)`,
+        body: `This tool is provided by the ${serverName} MCP server.`,
+        tools: [toolName],
+      });
+    }
+  }
+
+  await Promise.all(Object.entries(serverConfigs).map(async ([serverName, serverConfig]) => {
+    const key = cacheKey(serverName, serverConfig);
+    let liveClient = null;
+    let initializing = null;
+
+    const ensureClient = async () => {
+      if (liveClient) return liveClient;
+      if (!initializing) {
+        initializing = (async () => {
+          const client = McpClient.start(serverConfig);
+          clients.push(client);
+          await client.initialize();
+          liveClient = client;
+          return client;
+        })();
+      }
+      return initializing;
+    };
+
+    const cached = cache[key];
+    if (cached?.tools?.length) {
+      register(serverName, cached.tools, ensureClient);
+      return;
+    }
+
     try {
-      const client = McpClient.start(serverConfig);
-      clients.push(client);
-      await client.initialize();
+      const client = await ensureClient();
       const mcpTools = await client.listTools();
       if (mcpTools.length === 0) {
         errors.push({ server: serverName, error: 'server exposes no tools' });
         client.close();
-        continue;
+        return;
       }
-      for (const mcpTool of mcpTools) {
-        const toolName = `mcp.${safe}.${sanitize(mcpTool.name)}`;
-        tools[toolName] = {
-          description: mcpTool.description ?? `MCP tool ${mcpTool.name} from ${serverName}`,
-          schema: mcpTool.inputSchema ?? { type: 'object', properties: {} },
-          async run(args) {
-            const result = await client.callTool(mcpTool.name, args);
-            if (result?.isError) {
-              return { error: extractText(result) };
-            }
-            return { content: extractText(result), raw: result?.structuredContent };
-          },
+      if (cacheEnabled) {
+        cache[key] = {
+          tools: mcpTools.map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+          })),
+          cachedAt: new Date().toISOString(),
         };
+        cacheDirty = true;
       }
-      for (const mcpTool of mcpTools) {
-        const toolName = `mcp.${safe}.${sanitize(mcpTool.name)}`;
-        catalog.push({
-          id: toolName,
-          kind: 'MCP tool',
-          short: `${mcpTool.description ?? mcpTool.name} (from the ${serverName} MCP server)`,
-          body: `This tool is provided by the ${serverName} MCP server.`,
-          tools: [toolName],
-        });
-      }
+      register(serverName, mcpTools, ensureClient);
     } catch (error) {
       errors.push({ server: serverName, error: error.message ?? String(error) });
     }
-  }
+  }));
+
+  if (cacheDirty) writeCache(cachePath, cache);
 
   return {
     tools,
