@@ -59,7 +59,7 @@ export function startTui() {
   const stdin = process.stdin;
 
   const state = {
-    entries: [],
+    entries: [{ kind: 'assistant', text: "hi, i'm tau. let's get started." }],
     input: '',
     cursor: 0,
     busy: false,
